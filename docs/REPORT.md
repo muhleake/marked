@@ -162,12 +162,12 @@ Not evaluated in depth:
 
 | Item | Value |
 | --- | --- |
-| App code | 22 Swift files, about 3,200 lines |
-| Test code | 12 Swift files, about 1,800 lines |
-| Tests | 204, all passing |
+| App code | 25 Swift files, about 3,700 lines |
+| Test code | 15 Swift files, about 2,600 lines |
+| Tests | 247, all passing on macOS 27.3 (December 30, 2026) |
 | Third-party dependencies | 1 (swift-cmark) |
 
-Tests run inside the real app and cover Markdown commands, rendering, file encodings, documents, the preview, two-way scrolling, zoom, the toolbar, printing, external file changes and state restoration. Typing tests use real key events. A randomized test checks the new fence tracking against a full scan across 400 edits.
+Tests run inside the real app and cover Markdown commands, rendering, file encodings, documents, the preview, two-way scrolling, zoom, the toolbar, saving, printing, external file changes, state restoration and the Quick Look extension. Typing tests use real key events. A randomized test checks the new fence tracking against a full scan across 400 edits.
 
 ### Acceptance tests
 
@@ -189,9 +189,9 @@ Details are in [PROGRESS.md](PROGRESS.md).
 
 ## Known limitations
 
-- **Tested on one setup:** the app targets macOS 14 but has only been run on macOS 27.0.1 on Apple silicon. The Intel half of the executable has never been run.
+- **Tested on one setup:** the app targets macOS 14 but has only been run on macOS 27.0.1 and 27.3 on Apple silicon. The Intel half of the executable has never been run.
 - **Automated tests don't launch like a person:** the test app is never frontmost, so a freeze that only happened on a real launch with always-visible scroll bars got past them. Launch behavior needs checking with `open`.
-- **Scroll sync is approximate:** it matches rendered blocks to source lines, so the panes can sit a line or so apart, especially inside long paragraphs.
+- **Scroll sync is approximate:** it matches rendered blocks to source lines, so the panes can sit a line or so apart, especially inside long paragraphs. Both ends match exactly.
 - **Zoom is app-wide:** zoom settings apply to every window rather than each document.
 - **Keyboard layouts:** ⇧⌘8, ⇧⌘7, ⇧⌘. and ⇧⌘- assume a US layout.
 - **No sandbox:** Marked is unsandboxed so previews can load relative images from anywhere. A document can therefore display any local image it references, though it can't run scripts or send anything over the network.

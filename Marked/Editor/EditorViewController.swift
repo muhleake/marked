@@ -20,8 +20,17 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
     /// Latest counts shown in the status bar (words, characters, lines).
     private(set) var counts = TextCounts(words: 0, characters: 0, lines: 0)
 
-    /// Called (coalesced) when the visible text scrolls.
+    /// Called (coalesced) when the visible text scrolls, unless `scroll(toPosition:)` did it.
     var onScroll: (() -> Void)?
+    /// Called when a new text size moves the text without scrolling it.
+    var onReflow: (() -> Void)?
+    /// Called when the caret moves, but not when an edit moves it.
+    var onCaretMove: (() -> Void)?
+    /// Set when the user edits the text, as opposed to a reload from disk.
+    var userEdited = false
+    private var isProcessingEdit = false
+    /// Where `scroll(toPosition:)` left the view, to tell its scrolling from the user's.
+    private var ownScrollY: CGFloat?
     private var scrollNotificationPending = false
 
     /// UTF-16 offsets where each line starts; rebuilt lazily after edits.
@@ -128,11 +137,14 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
     @objc private func storageDidProcessEditing(_ note: Notification) {
         guard textStorage.editedMask.contains(.editedCharacters) else { return }
         updateLineStarts(editedRange: textStorage.editedRange, changeInLength: textStorage.changeInLength)
+        isProcessingEdit = true
+        DispatchQueue.main.async { [weak self] in self?.isProcessingEdit = false }
         updateCounts()
     }
 
     @objc private func fontSizeDidChange(_ note: Notification) {
         applyFontSize()
+        DispatchQueue.main.async { [weak self] in self?.onReflow?() }
     }
 
     @objc private func displayOptionsDidChange(_ note: Notification) {
@@ -195,60 +207,108 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
         }
     }
 
+    func textDidChange(_ notification: Notification) { userEdited = true }
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+        if !isProcessingEdit { onCaretMove?() }
+    }
+
     @objc private func visibleRectDidChange(_ note: Notification) {
         guard !scrollNotificationPending else { return }
         scrollNotificationPending = true
         DispatchQueue.main.async { [weak self] in
-            self?.scrollNotificationPending = false
-            self?.onScroll?()
+            guard let self else { return }
+            self.scrollNotificationPending = false
+            if let y = self.ownScrollY, abs(self.scrollView.contentView.bounds.minY - y) < 0.5 { return }
+            self.ownScrollY = nil
+            self.onScroll?()
         }
     }
 
-    // MARK: - Visible position
+    // MARK: - Scroll position
 
-    /// 1-based source line at the top of the editor, with a fraction for how far
-    /// into that line the top edge falls (long wrapped lines scroll smoothly).
-    func topVisibleSourceLine() -> Double {
-        guard let layoutManager = textView.layoutManager, let container = textView.textContainer,
-              textStorage.length > 0 else { return 1 }
-        let visible = scrollView.contentView.bounds
-        if visible.minY <= 0 { return 1 }
-        if visible.maxY >= textView.frame.height - 1 { return Double(lineIndex(ofCharacterAt: textStorage.length - 1) + 1) + 0.999 }
+    // Both panes describe where they're scrolled to as a fractional, 1-based source
+    // line, taken at a point that slides down the pane as it scrolls: its top edge at
+    // the top of the document, its middle halfway through, its bottom edge at the end.
+    // Matching at that point puts the same text at about the same height in both panes
+    // and brings both to the top and the bottom together, whichever one is longer.
 
-        let origin = textView.textContainerOrigin
-        let point = NSPoint(x: 0, y: visible.minY - origin.y)
-        let glyph = layoutManager.glyphIndex(for: point, in: container)
-        let char = layoutManager.characterIndexForGlyph(at: glyph)
-        let line = lineIndex(ofCharacterAt: char)
+    private var maxScrollY: CGFloat { textView.frame.height - scrollView.contentView.bounds.height }
+
+    /// The current position, from 1 to the number of lines + 1, or nil when the whole
+    /// text fits and there's nothing to scroll.
+    func scrollPosition() -> Double? {
+        guard isViewLoaded, textStorage.length > 0, maxScrollY > 0.5 else { return nil }
+        let progress = (scrollView.contentView.bounds.minY / maxScrollY).clamped(to: 0...1)
+        return sourceLine(atY: progress * textView.frame.height)
+    }
+
+    /// Scrolls to a position; the inverse of `scrollPosition`. Doesn't call `onScroll`.
+    func scroll(toPosition position: Double) {
+        guard isViewLoaded, let layoutManager = textView.layoutManager, textStorage.length > 0, maxScrollY > 0.5 else { return }
+        // Exact positions need layout up to this point (layout is non-contiguous).
         let starts = lineStartOffsets()
-        let lineStart = starts[line]
-        let lineEnd = line + 1 < starts.count ? starts[line + 1] : textStorage.length
-        let fraction = lineEnd > lineStart ? Double(char - lineStart) / Double(lineEnd - lineStart) : 0
-        return Double(line + 1) + min(fraction, 0.999)
+        let next = Int(position.clamped(to: 1...Double(starts.count + 1)))
+        let end = next < starts.count ? starts[next] + 1 : textStorage.length
+        layoutManager.ensureLayout(forCharacterRange: NSRange(location: 0, length: min(end, textStorage.length)))
+
+        // The view's height is an estimate until everything is laid out, and scrolling
+        // can lay out more of it. Aim again if it changed.
+        let clip = scrollView.contentView
+        for _ in 0..<3 {
+            let height = textView.frame.height
+            let y = yPosition(ofSourceLine: position) / height * maxScrollY
+            clip.scroll(to: NSPoint(x: 0, y: y.clamped(to: 0...max(0, maxScrollY))))
+            if textView.frame.height == height { break }
+        }
+        scrollView.reflectScrolledClipView(clip)
+        ownScrollY = clip.bounds.minY
     }
 
-    /// Scrolls so the (fractional, 1-based) source line is at the top; the inverse of
-    /// `topVisibleSourceLine`. `PreviewViewController.atDocumentEnd` scrolls to the end.
-    func scroll(toSourceLine line: Double) {
-        guard let layoutManager = textView.layoutManager, textStorage.length > 0 else { return }
-        if line == PreviewViewController.atDocumentEnd {
-            textView.scrollRangeToVisible(NSRange(location: textStorage.length, length: 0))
-            return
+    /// The caret as a source line, with how far along the line it is as the fraction.
+    func caretPosition() -> Double {
+        let offset = min(textView.selectedRange().location, textStorage.length)
+        let starts = lineStartOffsets(), line = lineIndex(ofCharacterAt: offset)
+        if offset == textStorage.length { return Double(starts.count + 1) }
+        let end = line + 1 < starts.count ? starts[line + 1] : textStorage.length
+        return Double(line + 1) + Double(offset - starts[line]) / Double(max(1, end - starts[line]))
+    }
+
+    private func sourceLine(atY y: CGFloat) -> Double {
+        guard let layoutManager = textView.layoutManager, let container = textView.textContainer else { return 1 }
+        let count = lineStartOffsets().count
+        if y <= 0 { return 1 }
+        if y >= textView.frame.height { return Double(count + 1) }
+        let point = NSPoint(x: 0, y: y - textView.textContainerOrigin.y)
+        let glyph = layoutManager.glyphIndex(for: point, in: container)
+        var line = lineIndex(ofCharacterAt: layoutManager.characterIndexForGlyph(at: glyph))
+        // The empty line after a final line break has no character of its own.
+        if line == count - 2, y >= top(ofLine: count - 1) { line = count - 1 }
+        let top = top(ofLine: line), height = self.top(ofLine: line + 1) - top
+        return Double(line + 1) + (height > 0 ? Double((y - top) / height).clamped(to: 0...0.9999) : 0)
+    }
+
+    private func yPosition(ofSourceLine position: Double) -> CGFloat {
+        let count = lineStartOffsets().count
+        if position <= 1 { return 0 }
+        if position >= Double(count + 1) { return textView.frame.height }
+        let line = Int(position) - 1
+        let top = top(ofLine: line)
+        return top + (self.top(ofLine: line + 1) - top) * CGFloat(position - position.rounded(.down))
+    }
+
+    /// Where a 0-based line starts in the text view. The first line includes the space
+    /// above it, and the end of the last line is the bottom of the view.
+    private func top(ofLine line: Int) -> CGFloat {
+        let starts = lineStartOffsets()
+        guard line > 0 else { return 0 }
+        guard line < starts.count, let layoutManager = textView.layoutManager else { return textView.frame.height }
+        if starts[line] < textStorage.length {
+            let glyph = layoutManager.glyphIndexForCharacter(at: starts[line])
+            return layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY + textView.textContainerOrigin.y
         }
-        var y: CGFloat = 0
-        if line > 1 {
-            let starts = lineStartOffsets()
-            let index = min(Int(line) - 1, starts.count - 1)
-            let lineEnd = index + 1 < starts.count ? starts[index + 1] : textStorage.length
-            let offset = min(starts[index] + Int(Double(lineEnd - starts[index]) * (line - line.rounded(.down))), textStorage.length - 1)
-            // Exact positions need layout up to this point (layout is non-contiguous).
-            layoutManager.ensureLayout(forCharacterRange: NSRange(location: 0, length: offset + 1))
-            let glyph = layoutManager.glyphIndexForCharacter(at: offset)
-            y = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY + textView.textContainerOrigin.y
-        }
-        let clip = scrollView.contentView
-        clip.scroll(to: NSPoint(x: 0, y: min(y, max(0, textView.frame.height - clip.bounds.height))))
-        scrollView.reflectScrolledClipView(clip)
+        let extra = layoutManager.extraLineFragmentRect
+        return extra.height > 0 ? extra.minY + textView.textContainerOrigin.y : textView.frame.height
     }
 
     /// 0-based line containing the UTF-16 offset.

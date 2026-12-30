@@ -157,7 +157,7 @@ final class MarkdownDocument: NSDocument {
     /// How to ask about reloading; tests replace it. Calls back with true to reload.
     var askToReload: (MarkdownDocument, @escaping (Bool) -> Void) -> Void = { document, answer in
         let alert = NSAlert()
-        alert.messageText = "“\(document.displayName)” was changed by another application."
+        alert.messageText = "“\(document.displayName ?? "This document")” was changed by another application."
         alert.informativeText = document.isDocumentEdited
             ? "Reloading shows the version on disk and discards the changes you made here."
             : "Do you want to reload it to see the latest version?"

@@ -6,25 +6,23 @@
 
 <p align="center"><a href="https://github.com/muhleake/marked/releases/latest/download/Marked.dmg"><b>Download Marked for macOS</b></a></p>
 
-Marked is a native macOS Markdown editor: raw text on the left, a live GitHub-flavored preview on the right, and a formatting toolbar on top. It opens, edits and creates `.md`, `.markdown`, `.mdown` and `.txt` files, and nothing else.
+Marked is a native Markdown editor for the Mac: your text on the left, a live GitHub-style preview on the right, and a small formatting toolbar on top. It opens in about 0.4 seconds, uses no CPU when idle, and never connects to the network. The whole app is under 3 MB. ([Measurements](docs/REPORT.md))
 
-![Marked with the editor on the left and the rendered preview on the right](docs/images/screenshot.png)
-
-Marked isn't affiliated with the commercial Marked 2 app. It has no accounts, telemetry, auto-updater, cloud sync or network access.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshot-dark.png">
+  <img src="docs/images/screenshot.png" alt="Marked with the Markdown editor on the left and the rendered preview on the right">
+</picture>
 
 ## Features
 
-- **Native document handling:** one window per document, tabs, autosave, Versions, Revert To, Duplicate, Rename, Move To, Open Recent, Find & Replace, spell check, print, and window restoration on relaunch.
-- **Live preview:** tables, task lists, strikethrough, autolinks, footnotes, code blocks and relative images. Follows light and dark mode. Switch between Split, Editor Only and Preview Only with ⌥⌘P.
-- **Two-way scroll sync:** scroll either pane and the other follows.
-- **Zoom:** ⌘+ and ⌘− scale both panes. Preview Zoom scales only the preview, and Scale to Window sizes it to its pane. Pinch works in the preview too.
-- **Formatting toolbar:** every button works on the selection, toggles off, and undoes in one step. Shortcuts are listed below.
-- **Editor:** color and weight tinting that never hides characters, list continuation, Tab and Shift-Tab indenting, adjustable font size, optional line numbers and indentation guides, and a word, character and line count.
-- **Plain text:** `.txt` files open editor-only. View ▸ Treat as Markdown turns the preview on for that window without renaming the file.
-- **Front matter:** a metadata block at the top of a file, between `---` or `+++` lines, is left out of the preview, print and HTML output.
-- **Quick Look:** select a Markdown file in Finder and press Space to see it rendered.
-- **Output:** Print and Export as PDF use the rendered preview. Edit ▸ Copy as HTML copies the rendered selection or the whole document.
-- **File handling:** reads UTF-8, UTF-16 and Windows-1252, always writes UTF-8, keeps LF or CRLF line endings, and prompts to reload when another app changes the file.
+- **Live preview** of tables, task lists, footnotes, code and images, in light or dark mode.
+- **Matched scrolling:** scroll either side and the other shows the same place, from top to bottom.
+- **Formatting toolbar and [shortcuts](#keyboard-shortcuts)** that toggle on and off, plus lists that continue themselves.
+- **A real Mac app:** tabs, autosave, version history, find and replace, spell check and printing.
+- **Quick Look:** press Space on a Markdown file in Finder to see it rendered.
+- **Export** to PDF, or copy as HTML.
+
+It opens `.md`, `.markdown`, `.mdown` and `.txt` files, and nothing else. There are no accounts, telemetry or cloud sync. The [behavior reference](docs/BEHAVIOR.md) covers the details, including zoom, line numbers, front matter and text encodings.
 
 ## Install
 
@@ -32,40 +30,9 @@ Marked isn't affiliated with the commercial Marked 2 app. It has no accounts, te
 2. Open Marked. macOS says it can't verify the app, because Marked isn't notarized by Apple. Click Done.
 3. Open System Settings ▸ Privacy & Security, scroll down, and click **Open Anyway**.
 
-You only need to do this once. Marked needs macOS 14 or later and has only been tested on macOS 27.0.1 on Apple silicon. It doesn't update itself, so check [Releases](https://github.com/muhleake/marked/releases) for new versions.
+You only need to do this once. Marked needs macOS 14 or later and has only been tested on macOS 27 (most recently 27.3) on Apple silicon. It doesn't update itself, so check [Releases](https://github.com/muhleake/marked/releases) for new versions.
 
 To make Marked the default app for a file type, use Finder: Get Info on a file ▸ Open with: Marked ▸ Change All.
-
-## Build from source
-
-You only need this to change the code. It requires:
-
-- Xcode (tested with 27.1)
-- [XcodeGen](https://github.com/yonaskolb/XcodeGen): `brew install xcodegen`
-
-The Xcode project is generated from `project.yml` and isn't checked in. The Makefile runs XcodeGen for you.
-
-```bash
-make build
-```
-
-```bash
-make test
-```
-
-```bash
-make run
-```
-
-```bash
-make install
-```
-
-`make icon` regenerates the app icon from `assets/AppIcon.svg`.
-
-`make install` builds a Release copy and puts it in `/Applications`. Builds are ad-hoc signed, so no Apple developer account is needed.
-
-`make dmg` packages the Release build as `build.noindex/Marked.dmg`.
 
 ## Keyboard shortcuts
 
@@ -83,6 +50,28 @@ make install
 
 The ⇧⌘8, ⇧⌘7, ⇧⌘. and ⇧⌘- shortcuts assume a US keyboard layout.
 
+## Build from source
+
+You only need this to change the code. It requires:
+
+- Xcode (tested with 27.1)
+- [XcodeGen](https://github.com/yonaskolb/XcodeGen): `brew install xcodegen`
+
+```bash
+make run
+```
+
+| Command | What it does |
+| --- | --- |
+| `make build` | Builds a debug copy |
+| `make run` | Builds it and opens it |
+| `make test` | Runs the tests |
+| `make install` | Builds a release copy and puts it in `/Applications` |
+| `make dmg` | Packages the release build as `build.noindex/Marked.dmg` |
+| `make icon` | Redraws the app icon from `assets/AppIcon.svg` |
+
+The Xcode project is generated from `project.yml` and isn't checked in; the Makefile takes care of it. Builds are ad-hoc signed, so you don't need an Apple developer account.
+
 ## Project layout
 
 ```
@@ -95,7 +84,8 @@ Marked/
   Toolbar/     NSToolbar setup
   Settings/    Preferences and the Settings window
   Resources/   App icon
-MarkedQuickLook/  Finder Quick Look preview extension
+MarkedQuickLook/
+               Finder Quick Look preview extension
 MarkedTests/   Unit and in-app integration tests
 assets/        Vector source for the app icon
 scripts/       Icon rendering and disk image scripts
@@ -121,6 +111,8 @@ The only third-party dependency is [swift-cmark](https://github.com/apple/swift-
 Some early inspiration came from [MarkEdit](https://github.com/MarkEdit-app/MarkEdit), another Markdown editor for the Mac. Marked's code is its own.
 
 ## License
+
+Marked isn't affiliated with the commercial Marked 2 app.
 
 Marked is released under the [MIT License](LICENSE). Versions up to and including 1.1 were released under the Unlicense, and those copies keep that license.
 

@@ -14,8 +14,8 @@ settings:
     DEVELOPMENT_TEAM: ""
     ENABLE_HARDENED_RUNTIME: NO
     DEAD_CODE_STRIPPING: YES
-    MARKETING_VERSION: "1.3"
-    CURRENT_PROJECT_VERSION: "6"
+    MARKETING_VERSION: "1.3.1"
+    CURRENT_PROJECT_VERSION: "7"
 
 packages:
   swift-cmark:
@@ -140,7 +140,12 @@ targets:
   MarkedTests:
     type: bundle.unit-test
     platform: macOS
-    sources: [MarkedTests]
+    sources:
+      - path: MarkedTests
+      # An app extension can't be imported, so its source is compiled in to be tested.
+      - path: MarkedQuickLook/PreviewProvider.swift
+      - path: Marked/Preview/Resources/preview.css
+        buildPhase: resources
     dependencies:
       - target: Marked
     settings:
@@ -149,6 +154,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/Marked.app/Contents/MacOS/Marked
         BUNDLE_LOADER: $(TEST_HOST)
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) MARKED_TESTS
 
 schemes:
   Marked:

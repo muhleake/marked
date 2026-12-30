@@ -159,6 +159,13 @@ Help
 - Tab and Shift-Tab indent and outdent list items and selected lines.
 - View ▸ Show Line Numbers numbers each line of the file. A line that wraps onto several rows gets one number. View ▸ Show Indentation Guides draws a faint line at each indent level, every four spaces or tab. Both are off by default and apply to every window.
 
+## Scrolling
+
+- In Split, scrolling either pane moves the other to the same text. Both reach the top and the bottom together, even when one is much longer.
+- The panes are matched at a point that moves down the window as you scroll: the top edge at the start of the file, the middle halfway through, the bottom edge at the end.
+- If the whole file fits in the editor but not in the preview, the preview follows the text cursor instead.
+- After resizing or zooming, the pane you scrolled last stays put and the other lines up with it.
+
 ## Print and export
 
 Print and Export as PDF use the rendered preview, in light colors, whichever theme is showing. Page Setup settings apply to both.

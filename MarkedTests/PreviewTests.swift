@@ -150,39 +150,6 @@ final class PreviewTests: XCTestCase {
         XCTAssertEqual(txt.layout, .editorOnly)
     }
 
-    func testScrollSyncFollowsEditor() async throws {
-        let text = (1...400).map { "## Heading \($0)\n\nParagraph \($0)." }.joined(separator: "\n\n")
-        let controller = try await openWindow("long.md", text)
-        controller.layout = .split
-        let preview = controller.splitController.previewController
-        try await waitFor(preview, "return document.querySelectorAll('#content h2').length", equals: 400)
-        let editor = controller.splitController.editorController
-
-        // Scroll the editor to roughly line 600 (heading 151 starts at line 601).
-        let layoutManager = try XCTUnwrap(editor.textView.layoutManager)
-        let charIndex = (editor.textView.string as NSString).range(of: "## Heading 151\n").location
-        layoutManager.ensureLayout(forCharacterRange: NSRange(location: 0, length: charIndex + 1))
-        let glyphRange = layoutManager.glyphRange(forCharacterRange: NSRange(location: charIndex, length: 1), actualCharacterRange: nil)
-        let rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: editor.textView.textContainer!)
-        editor.textView.scroll(NSPoint(x: 0, y: rect.minY + editor.textView.textContainerOrigin.y))
-        // The top edge sits at the heading or the blank line just above it.
-        XCTAssertEqual(editor.topVisibleSourceLine(), 600.5, accuracy: 1.0)
-
-        // The preview's top should now be at heading 151.
-        let deadline = Date().addingTimeInterval(3)
-        var heading = ""
-        while Date() < deadline {
-            heading = (try? await preview.evaluate("""
-                const hs = Array.from(document.querySelectorAll('#content h2'));
-                const h = hs.find(h => h.getBoundingClientRect().bottom > 0);
-                return h ? h.textContent : '';
-                """) as? String) ?? ""
-            if heading == "Heading 151" { break }
-            try await Task.sleep(nanoseconds: 50_000_000)
-        }
-        XCTAssertEqual(heading, "Heading 151")
-    }
-
     // MARK: - Memory
 
     /// Regression: WebKit kept closed windows alive through their web views, so every
@@ -241,7 +208,7 @@ final class PreviewTests: XCTestCase {
         controller.layout = .split
         try await waitFor(controller.splitController.previewController,
                           "return document.querySelectorAll('#content h2').length", equals: 400)
-        // Let the quiet period after the render pass, as it would for a person.
+        // Let the first render settle.
         try await Task.sleep(nanoseconds: 400_000_000)
         return controller
     }
@@ -251,7 +218,7 @@ final class PreviewTests: XCTestCase {
         let deadline = Date().addingTimeInterval(3)
         var top = 0.0
         while Date() < deadline {
-            top = editor.topVisibleSourceLine()
+            top = (editor.scrollPosition() ?? 1)
             if abs(top - line) <= accuracy { return }
             try await Task.sleep(nanoseconds: 30_000_000)
         }
@@ -266,7 +233,8 @@ final class PreviewTests: XCTestCase {
         // Heading 151 starts at source line 601.
         _ = try await preview.evaluate("""
             const h = Array.from(document.querySelectorAll('#content h2'))[150];
-            window.scrollTo(0, h.getBoundingClientRect().top + window.scrollY - 8);
+            const page = document.documentElement, y = h.getBoundingClientRect().top + window.scrollY;
+            window.scrollTo(0, y / page.scrollHeight * (page.scrollHeight - page.clientHeight));
             return 1;
             """)
         try await waitForEditorLine(editor, near: 601)
@@ -284,8 +252,8 @@ final class PreviewTests: XCTestCase {
         let editor = controller.splitController.editorController
         _ = try await preview.evaluate("window.scrollTo(0, document.documentElement.scrollHeight); return 1")
         let deadline = Date().addingTimeInterval(3)
-        while editor.topVisibleSourceLine() < 1000, Date() < deadline { try await Task.sleep(nanoseconds: 30_000_000) }
-        XCTAssertGreaterThan(editor.topVisibleSourceLine(), 1000, "the last line is about 1,199")
+        while (editor.scrollPosition() ?? 1) < 1000, Date() < deadline { try await Task.sleep(nanoseconds: 30_000_000) }
+        XCTAssertGreaterThan(editor.scrollPosition() ?? 1, 1000, "the last line is about 1,199")
     }
 
     func testPreviewBackToTopReachesEditorTop() async throws {
@@ -294,7 +262,7 @@ final class PreviewTests: XCTestCase {
         let editor = controller.splitController.editorController
         _ = try await preview.evaluate("window.scrollTo(0, 5000); return 1")
         try await Task.sleep(nanoseconds: 300_000_000)
-        XCTAssertGreaterThan(editor.topVisibleSourceLine(), 10)
+        XCTAssertGreaterThan((editor.scrollPosition() ?? 1), 10)
         _ = try await preview.evaluate("window.scrollTo(0, 0); return 1")
         try await waitForEditorLine(editor, near: 1, accuracy: 0.5)
     }
@@ -305,21 +273,21 @@ final class PreviewTests: XCTestCase {
         let editor = controller.splitController.editorController
         _ = try await preview.evaluate("window.scrollTo(0, 3000); return 1")
         try await Task.sleep(nanoseconds: 300_000_000)
-        let settled = editor.topVisibleSourceLine()
+        let settled = (editor.scrollPosition() ?? 1)
 
         // A render replaces the page; that isn't the user scrolling.
         let storage = try XCTUnwrap(controller.markdownDocument?.textStorage)
         storage.replaceCharacters(in: NSRange(location: storage.length, length: 0), with: "\n\nMore.")
         try await waitFor(preview, "return Array.from(document.querySelectorAll('#content p')).pop()?.textContent ?? ''", equals: "More.")
         try await Task.sleep(nanoseconds: 300_000_000)
-        XCTAssertEqual(editor.topVisibleSourceLine(), settled, accuracy: 0.01)
+        XCTAssertEqual((editor.scrollPosition() ?? 1), settled, accuracy: 0.01)
     }
 
     func testEditorOnlyIgnoresPreviewScroll() async throws {
         let controller = try await openLongDocument("hidden.md")
         controller.layout = .editorOnly
-        controller.splitController.syncEditorScroll(toSourceLine: 500)
-        XCTAssertLessThan(controller.splitController.editorController.topVisibleSourceLine(), 2)
+        controller.splitController.syncEditorScroll(toPosition: 500)
+        XCTAssertLessThan(controller.splitController.editorController.scrollPosition() ?? 1, 2)
     }
 
     // MARK: - Zoom

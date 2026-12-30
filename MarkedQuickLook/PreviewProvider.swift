@@ -1,6 +1,9 @@
 import Foundation
 import QuickLookUI
 import UniformTypeIdentifiers
+#if MARKED_TESTS
+@testable import Marked
+#endif
 
 /// Finder's Quick Look preview (Space) for Markdown files. Renders with Marked's own
 /// renderer and stylesheet into a static page. It runs only while a preview is open.

@@ -2,6 +2,15 @@
 
 All notable changes to Marked.
 
+## 1.3.1 (2026-12-30)
+
+### Fixed
+
+- Scrolling now matches all the way to both ends. Before, the panes were lined up by their top edges, so near the bottom one could show text the other hadn't reached, then jump.
+- When a file fits in the editor but its preview is longer than the pane, the preview follows the text cursor.
+- The preview stays at the end while you add text there, and the panes stay matched after resizing or zooming.
+- Scrolling one pane right after the other is no longer ignored.
+
 ## 1.3 (2026-11-14)
 
 ### Added

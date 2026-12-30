@@ -26,7 +26,7 @@ final class PreviewViewController: NSViewController, WKNavigationDelegate, WKScr
     private var pageLoaded = false
     private var rulesInstalled = false
     private var queuedUpdate: (html: String, base: String)?
-    private var queuedScroll: Double?
+    private var queuedScroll: Scroll?
     private var needsRenderWhenShown = true
 
     /// When false (pane collapsed), edits only mark the preview stale. The first
@@ -39,10 +39,25 @@ final class PreviewViewController: NSViewController, WKNavigationDelegate, WKScr
         }
     }
 
-    /// The user scrolled the preview: the (fractional, 1-based) source line now at
-    /// its top, or `atDocumentEnd` when scrolled all the way down.
+    /// Where to scroll the preview. Positions are fractional source lines, as described
+    /// at `EditorViewController.scrollPosition`.
+    enum Scroll {
+        /// Stay put.
+        case hold
+        /// Match this position.
+        case to(Double)
+        /// Match this position only if it's off screen.
+        case reveal(Double)
+    }
+
+    /// The user scrolled the preview to this position.
     var onScroll: ((Double) -> Void)?
-    static let atDocumentEnd = -1.0
+
+    /// Where the page should be once new contents are in.
+    var scrollAfterRender: () -> Scroll = { .hold }
+
+    /// Number of source lines, so the end of the file maps to the end of the page.
+    var lineCount: () -> Int = { 0 }
 
     /// Called after each completed render with the time cmark took. Used by tests.
     var onRender: ((TimeInterval) -> Void)?
@@ -125,6 +140,7 @@ final class PreviewViewController: NSViewController, WKNavigationDelegate, WKScr
         renderGeneration += 1
         onScroll = nil
         onRender = nil
+        scrollAfterRender = { .hold }
         NotificationCenter.default.removeObserver(self)
         guard let webView else { return }
         webView.navigationDelegate = nil
@@ -213,8 +229,10 @@ final class PreviewViewController: NSViewController, WKNavigationDelegate, WKScr
 
     private func apply(html: String, base: String) {
         guard pageLoaded, let webView else { queuedUpdate = (html, base); return }
+        let (mode, line) = Self.arguments(for: scrollAfterRender())
         webView.callAsyncJavaScript(
-            "marked.update(html, base)", arguments: ["html": html, "base": base],
+            "marked.update(html, base, lines, mode, line)",
+            arguments: ["html": html, "base": base, "lines": lineCount(), "mode": mode, "line": line],
             in: nil, in: .defaultClient, completionHandler: nil)
     }
 
@@ -226,12 +244,21 @@ final class PreviewViewController: NSViewController, WKNavigationDelegate, WKScr
 
     // MARK: - Scroll sync
 
-    /// Scrolls so the element rendered from (fractional, 1-based) source `line` is at the top.
-    func scrollToSourceLine(_ line: Double) {
-        guard pageLoaded, let webView else { queuedScroll = line; return }
+    /// Scrolls the page. Doesn't call `onScroll`.
+    func scroll(_ scroll: Scroll) {
+        guard pageLoaded, let webView else { queuedScroll = scroll; return }
+        let (mode, line) = Self.arguments(for: scroll)
         webView.callAsyncJavaScript(
-            "marked.scrollToLine(line)", arguments: ["line": line],
+            "marked.scroll(mode, line)", arguments: ["mode": mode, "line": line],
             in: nil, in: .defaultClient, completionHandler: nil)
+    }
+
+    private static func arguments(for scroll: Scroll) -> (mode: String, line: Double) {
+        switch scroll {
+        case .hold: ("hold", 0)
+        case .to(let line): ("to", line)
+        case .reveal(let line): ("reveal", line)
+        }
     }
 
     /// Asks the page to report its position now (see `onScroll`).
@@ -257,7 +284,7 @@ final class PreviewViewController: NSViewController, WKNavigationDelegate, WKScr
         }
         if let queuedScroll {
             self.queuedScroll = nil
-            scrollToSourceLine(queuedScroll)
+            scroll(queuedScroll)
         }
     }
 
@@ -310,83 +337,97 @@ final class PreviewViewController: NSViewController, WKNavigationDelegate, WKScr
         }
       }
 
-      // Marked's own updates and programmatic scrolls aren't the user scrolling, so
-      // scroll events are ignored for a moment after them.
-      let quietUntil = 0;
-      const quietFor = ms => { quietUntil = Math.max(quietUntil, performance.now() + ms); };
+      // Scrolling is matched by source line; see EditorViewController.scrollPosition.
+      let lineCount = 0;
+      let position = null;   // the source line the page was last scrolled to
+      let ownScrollY = 0;    // where Marked last scrolled to, to tell that from the user
+      let cachedAnchors = null;
 
-      let cachedBlocks = null;
-      const blocks = () => cachedBlocks ??= Array.from(article().querySelectorAll('[data-sourcepos]'))
-        .filter(el => el.parentElement === article() || el.matches('li, tr'));
-      const pageTop = el => el.getBoundingClientRect().top + window.scrollY;
-      const sourceEnd = el => parseInt(el.getAttribute('data-sourcepos').split('-')[1], 10) || sourceStart(el);
-
-      // The inverse of scrollToLine: the source line at the top of the page.
-      function topLine() {
-        const list = blocks();
-        if (window.scrollY <= 0 || list.length === 0) return 1;
-        if (window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 1) return -1;
-        const y = window.scrollY + 8;
-        let low = 0, high = list.length - 1, found = -1;
-        while (low <= high) {
-          const mid = (low + high) >> 1;
-          if (pageTop(list[mid]) <= y) { found = mid; low = mid + 1; } else { high = mid - 1; }
+      // Blocks whose source line and place on the page are both known, in order. Blocks
+      // shown out of source order, such as footnotes, are left out.
+      function anchors() {
+        if (cachedAnchors) return cachedAnchors;
+        const list = [{ line: 1, el: null }];
+        for (const el of article().querySelectorAll('[data-sourcepos]')) {
+          if (el.parentElement !== article() && !el.matches('li, tr')) continue;
+          const line = sourceStart(el);
+          if (line > list[list.length - 1].line) list.push({ line, el });
         }
-        if (found < 0) return 1;
-        const el = list[found], next = list[found + 1], a = sourceStart(el), top = pageTop(el);
-        if (!next) {
-          const span = Math.max(1, sourceEnd(el) - a + 1);
-          return a + span * Math.min(1, (y - top) / Math.max(1, el.offsetHeight));
-        }
-        return a + (sourceStart(next) - a) * Math.min(1, (y - top) / Math.max(1, pageTop(next) - top));
+        return cachedAnchors = list;
       }
 
-      const report = () => window.webkit?.messageHandlers?.previewScroll?.postMessage(topLine());
+      const pageHeight = () => document.documentElement.scrollHeight;
+      const viewHeight = () => document.documentElement.clientHeight;
+      const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+      const anchorY = i => i >= anchors().length ? pageHeight()
+        : anchors()[i].el ? anchors()[i].el.getBoundingClientRect().top + window.scrollY : 0;
+      const anchorLine = i => i < anchors().length ? anchors()[i].line
+        : Math.max(lineCount, anchors()[i - 1].line) + 1;
 
-      let reportPending = false;
+      // The last anchor at or before `value`.
+      function lastAnchor(value, of) {
+        let low = 0, high = anchors().length - 1;
+        while (low < high) {
+          const mid = (low + high + 1) >> 1;
+          if (of(mid) <= value) low = mid; else high = mid - 1;
+        }
+        return low;
+      }
+      const between = (value, i, from, to) =>
+        to(i) + (to(i + 1) - to(i)) * clamp((value - from(i)) / Math.max(0.001, from(i + 1) - from(i)), 0, 1);
+      const yOf = line => between(line, lastAnchor(line, anchorLine), anchorLine, anchorY);
+      const lineAt = y => between(y, lastAnchor(y, anchorY), anchorY, anchorLine);
+
+      function currentPosition() {
+        const max = pageHeight() - viewHeight();
+        return max > 0 ? lineAt(clamp(window.scrollY / max, 0, 1) * pageHeight()) : null;
+      }
+
+      function scrollTo(line) {
+        position = line;
+        const max = pageHeight() - viewHeight();
+        if (max > 0) window.scrollTo(0, clamp(yOf(line) / pageHeight() * max, 0, max));
+        ownScrollY = window.scrollY;
+      }
+
+      function scroll(mode, line) {
+        if (mode === 'reveal') {
+          const y = yOf(line) - window.scrollY, atEnd = window.scrollY >= pageHeight() - viewHeight() - 1;
+          if (y >= 0 && (y + 24 <= viewHeight() || atEnd)) mode = 'hold';
+        }
+        if (mode !== 'hold') { scrollTo(line); return; }
+        position = currentPosition();
+        ownScrollY = window.scrollY;
+      }
+
+      function report() {
+        position = currentPosition();
+        if (position !== null) window.webkit?.messageHandlers?.previewScroll?.postMessage(position);
+      }
+
       window.addEventListener('scroll', () => {
-        if (reportPending || performance.now() < quietUntil) return;
-        reportPending = true;
-        setTimeout(() => {
-          reportPending = false;
-          if (performance.now() >= quietUntil) report();
-        }, 16);
+        if (Math.abs(window.scrollY - ownScrollY) < 1) return;
+        ownScrollY = NaN;
+        report();
       }, { passive: true });
 
+      // Resizing, zooming and images that finish loading move the text; stay with it.
+      const stay = () => { if (position !== null) scrollTo(position); };
+      window.addEventListener('resize', stay);
+      article().addEventListener('load', stay, true);
+
       window.marked = {
-        update(html, base) {
+        update(html, base, lines, mode, line) {
           const template = document.createElement('template');
           template.innerHTML = html;
           resolve(template.content, base);
-          quietFor(300);
-          cachedBlocks = null;
+          cachedAnchors = null;
+          lineCount = lines;
           article().replaceChildren(template.content);
+          scroll(mode, line);
         },
-
+        scroll,
         reportScroll: report,
-
-        scrollToLine(line) {
-          quietFor(200);
-          const list = blocks();
-          if (line <= 1 || list.length === 0) { window.scrollTo(0, 0); return; }
-          let before = null, after = null;
-          for (const el of list) {
-            const start = sourceStart(el);
-            if (start <= line) before = el;
-            else { after = el; break; }
-          }
-          let y;
-          if (!before) {
-            y = 0;
-          } else if (!after) {
-            const span = Math.max(1, sourceEnd(before) - sourceStart(before) + 1);
-            y = pageTop(before) + before.offsetHeight * Math.min(1, (line - sourceStart(before)) / span);
-          } else {
-            const a = sourceStart(before), b = sourceStart(after);
-            y = pageTop(before) + (pageTop(after) - pageTop(before)) * ((line - a) / Math.max(1, b - a));
-          }
-          window.scrollTo(0, Math.max(0, y - 8));
-        },
       };
     })();
     """#
